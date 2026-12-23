@@ -50,6 +50,10 @@ This repository extends the portfolio's central idea beyond AI agents: **importa
 
 Related: [Agent Evidence Probes](https://github.com/Hafiz-IIT/agent-evidence-probes) · [Agency QA Orchestrator](https://github.com/Hafiz-IIT/agency-qa-orchestrator) · [~haf.s__ OS Core](https://github.com/Hafiz-IIT/hafs-os-core)
 
+## Verification and integrity boundary
+
+Verifier IDs, methods, approval identities and timestamps are recorded claims supplied by the calling application; this prototype does not authenticate those identities or independently verify the underlying evidence. The SHA-256 packet fingerprint detects changes only when compared with a trusted previously recorded digest. It is not a digital signature, trusted timestamp, or tamper-proof audit log.
+
 ## Boundary
 
 Prototype institutional workflow infrastructure. It does not claim deployment inside a government, university, hospital or other institution.
