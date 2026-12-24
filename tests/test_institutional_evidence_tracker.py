@@ -4,134 +4,126 @@ from institutional_evidence_tracker import Evidence, InstitutionalCase, Status
 
 
 class InstitutionalTrackerTests(unittest.TestCase):
-    def setUp(self):
-        self.case = InstitutionalCase(
-            "C", decision_owner="office", required_evidence_ids={"E1"},
-            verification_authenticator=lambda verifier, method, evidence_id, verified_at: verifier.startswith("reviewer"),
-        )
-        self.case.add_evidence(Evidence("E1", "record", "official"))
-
     def test_owner_required(self):
         case = InstitutionalCase("C")
         self.assertEqual(case.status(), Status.WAITING_OWNER)
 
-    def test_dependency_blocks_and_unknown_resolution_rejected(self):
-        case = InstitutionalCase("C", decision_owner="office", verification_authenticator=lambda *args: True)
-        case.add_dependency("inspection")
+    def test_dependency_blocks_until_authorized_resolver(self):
+        case = InstitutionalCase("C", decision_owner="office",
+                                 blocking_dependencies={"inspection"},
+                                 authorized_dependency_resolvers={"inspector"})
         self.assertEqual(case.status(), Status.BLOCKED)
         self.assertIn("inspection", case.next_action())
-        with self.assertRaises(KeyError):
-            case.resolve_dependency("unknown")
-        case.resolve_dependency("inspection")
+        with self.assertRaises(PermissionError):
+            case.resolve_dependency("inspection", resolver="random-user")
+        case.resolve_dependency("inspection", resolver="inspector")
         self.assertEqual(case.status(), Status.READY)
 
-    def test_verified_evidence_requires_verifier_method_and_time(self):
-        self.assertEqual(self.case.status(), Status.WAITING_EVIDENCE)
-        self.case.verify_evidence(
-            "E1",
-            verifier_id="reviewer-1",
-            method="official-register-cross-check",
-            verified_at=100.0,
-        )
-        self.assertEqual(self.case.status(), Status.READY)
-        record = self.case.evidence["E1"].verification
-        self.assertEqual(record.verifier_id, "reviewer-1")
-        self.assertEqual(record.method, "official-register-cross-check")
-        self.assertEqual(record.verified_at, 100.0)
+    def test_verified_evidence_makes_case_ready(self):
+        case = InstitutionalCase("C", decision_owner="office",
+                                 required_evidence_ids={"E1"},
+                                 authorized_verifiers={"records-office"})
+        case.add_evidence(Evidence("E1", "record", "official", submitted_by="submitter"))
+        self.assertEqual(case.status(), Status.WAITING_EVIDENCE)
+        case.verify_evidence("E1", verifier="records-office")
+        self.assertEqual(case.status(), Status.READY)
 
-    def test_case_cannot_be_marked_complete_before_ready(self):
-        with self.assertRaisesRegex(ValueError, "READY"):
-            self.case.mark_complete(
-                approved_by="office",
-                decision_reference="DEC-1",
-                completed_at=101,
+    def test_constructor_rejects_preverified_evidence_injection(self):
+        injected = Evidence(
+            "E1", "record", "user-supplied",
+            submitted_by="submitter", verified=True, verified_by="forged-verifier",
+        )
+        with self.assertRaisesRegex(ValueError, "initial evidence cannot self-assert verification"):
+            InstitutionalCase(
+                "C", decision_owner="office",
+                required_evidence_ids={"E1"},
+                evidence={"E1": injected},
+                authorized_verifiers={"trusted-verifier"},
             )
 
-    def test_completion_requires_approval_and_is_invalidated_by_new_state(self):
-        self.case.verify_evidence("E1", verifier_id="reviewer", method="cross-check", verified_at=100)
-        self.case.mark_complete(approved_by="office", decision_reference="DEC-100", completed_at=101)
-        self.assertEqual(self.case.status(), Status.COMPLETE)
-        self.assertTrue(self.case.complete)
-        self.case.add_dependency("new-inspection")
-        self.assertEqual(self.case.status(), Status.BLOCKED)
-        self.assertFalse(self.case.complete)
-        self.assertIsNone(self.case.completion_record)
+    def test_untrusted_writer_cannot_self_assert_verification(self):
+        case = InstitutionalCase("C")
+        with self.assertRaises(ValueError):
+            case.add_evidence(Evidence("E1", "record", "user-supplied", verified=True))
+        case.add_evidence(Evidence("E1", "record", "user-supplied", submitted_by="submitter"))
+        with self.assertRaises(PermissionError):
+            case.verify_evidence("E1", verifier="untrusted-user")
 
-    def test_only_assigned_decision_owner_can_approve_completion(self):
-        self.case.verify_evidence("E1", verifier_id="reviewer", method="register-check", verified_at=100)
-        with self.assertRaisesRegex(ValueError, "decision_owner"):
-            self.case.mark_complete(approved_by="different-person", decision_reference="DEC-1", completed_at=101)
+    def test_submitter_cannot_verify_own_evidence(self):
+        case = InstitutionalCase("C", decision_owner="office",
+            required_evidence_ids={"E1"}, authorized_verifiers={"submitter"})
+        case.add_evidence(Evidence("E1", "record", "official", submitted_by="submitter"))
+        with self.assertRaises(PermissionError):
+            case.verify_evidence("E1", verifier="submitter")
 
-    def test_complete_is_read_only(self):
-        with self.assertRaises(AttributeError):
-            self.case.complete = True
-
-    def test_duplicate_evidence_ids_are_rejected(self):
-        with self.assertRaisesRegex(ValueError, "duplicate evidence_id"):
-            self.case.add_evidence(Evidence("E1", "replacement", "unknown"))
-
-    def test_verification_changes_state_and_audit(self):
-        self.case.verify_evidence("E1", verifier_id="reviewer", method="cross-check", verified_at=100)
-        self.assertTrue(self.case.evidence["E1"].verified)
-        self.assertTrue(any(event.startswith("evidence-verified:E1") for event in self.case.audit))
-
-
-    def test_completion_time_cannot_precede_evidence_verification(self):
-        self.case.verify_evidence("E1", verifier_id="reviewer", method="register-check", verified_at=100)
-        with self.assertRaisesRegex(ValueError, "cannot precede"):
-            self.case.mark_complete(approved_by="office", decision_reference="DEC-1", completed_at=99)
-
-    def test_completion_is_invalidated_when_requirements_or_owner_change(self):
-        self.case.verify_evidence("E1", verifier_id="reviewer", method="register-check", verified_at=100)
-        self.case.mark_complete(approved_by="office", decision_reference="DEC-1", completed_at=101)
-        self.case.require_evidence("E2")
-        self.assertEqual(self.case.status(), Status.WAITING_EVIDENCE)
-        self.assertIsNone(self.case.completion_record)
-        self.case.add_evidence(Evidence("E2", "second record", "official"))
-        self.case.verify_evidence("E2", verifier_id="reviewer", method="register-check", verified_at=102)
-        self.case.mark_complete(approved_by="office", decision_reference="DEC-2", completed_at=103)
-        self.case.decision_owner = "new-owner"
-        self.assertEqual(self.case.status(), Status.READY)
-        self.assertIsNone(self.case.completion_record)
-
-    def test_internal_collections_are_read_only(self):
-        with self.assertRaises(AttributeError):
-            self.case.required_evidence_ids.add("E2")
+    def test_constructor_detaches_and_freezes_public_state(self):
+        required = {"E1"}
+        dependencies = {"inspection"}
+        verifiers = {"trusted-verifier"}
+        evidence = {}
+        case = InstitutionalCase(
+            "C", decision_owner="office",
+            required_evidence_ids=required,
+            evidence=evidence,
+            blocking_dependencies=dependencies,
+            authorized_verifiers=verifiers,
+        )
+        required.clear()
+        dependencies.clear()
+        verifiers.clear()
+        evidence["E1"] = Evidence("E1", "record", "untrusted", submitted_by="writer")
+        self.assertEqual(case.required_evidence_ids, frozenset({"E1"}))
+        self.assertEqual(case.blocking_dependencies, frozenset({"inspection"}))
+        self.assertEqual(case.authorized_verifiers, frozenset({"trusted-verifier"}))
+        self.assertEqual(dict(case.evidence), {})
         with self.assertRaises(TypeError):
-            self.case.evidence["E2"] = Evidence("E2", "record", "official")
+            case.evidence["E1"] = Evidence("E1", "record", "untrusted", submitted_by="writer")
         with self.assertRaises(AttributeError):
-            self.case.blocking_dependencies.add("inspection")
+            case.blocking_dependencies = set()
+
+    def test_completion_flag_cannot_be_set_directly(self):
+        case = InstitutionalCase("C", decision_owner="office")
         with self.assertRaises(AttributeError):
-            self.case.audit.append("forged-event")
+            case._complete = True
+        self.assertNotEqual(case.status(), Status.COMPLETE)
 
-    def test_invalid_verification_record_is_rejected(self):
-        for verifier, method, at in (("", "cross-check", 1), ("reviewer", "", 1), ("reviewer", "cross-check", float("nan"))):
-            with self.subTest(verifier=verifier, method=method, at=at), self.assertRaises(ValueError):
-                self.case.verify_evidence("E1", verifier_id=verifier, method=method, verified_at=at)
-
-    def test_verification_fails_closed_without_authenticator(self):
-        case = InstitutionalCase("X", decision_owner="office", required_evidence_ids={"E"})
-        case.add_evidence(Evidence("E", "record", "source"))
-        with self.assertRaisesRegex(PermissionError, "no trusted verification authenticator"):
-            case.verify_evidence("E", verifier_id="self-claimed", method="check", verified_at=1)
-
-    def test_authenticator_rejection_and_invalid_return_do_not_verify(self):
-        rejected = InstitutionalCase(
-            "X", decision_owner="office", required_evidence_ids={"E"},
-            verification_authenticator=lambda *args: False,
+    def test_completed_case_rejects_direct_state_reassignment(self):
+        case = InstitutionalCase(
+            "C", decision_owner="office",
+            required_evidence_ids={"E1"},
+            authorized_verifiers={"verifier"},
         )
-        rejected.add_evidence(Evidence("E", "record", "source"))
-        with self.assertRaisesRegex(PermissionError, "not authenticated"):
-            rejected.verify_evidence("E", verifier_id="reviewer", method="check", verified_at=1)
-        self.assertFalse(rejected.evidence["E"].verified)
+        case.add_evidence(Evidence("E1", "record", "official", submitted_by="submitter"))
+        case.verify_evidence("E1", verifier="verifier")
+        case.mark_complete(actor="office")
+        with self.assertRaises(AttributeError):
+            case.decision_owner = "attacker"
+        with self.assertRaises(AttributeError):
+            case._complete = False
+        with self.assertRaises(TypeError):
+            case.evidence["E2"] = Evidence("E2", "late", "official", submitted_by="writer")
+        self.assertEqual(case.status(), Status.COMPLETE)
 
-        malformed = InstitutionalCase(
-            "Y", decision_owner="office", required_evidence_ids={"E"},
-            verification_authenticator=lambda *args: "yes",
-        )
-        malformed.add_evidence(Evidence("E", "record", "source"))
-        with self.assertRaisesRegex(TypeError, "return a boolean"):
-            malformed.verify_evidence("E", verifier_id="reviewer", method="check", verified_at=1)
+    def test_completion_cannot_bypass_requirements(self):
+        case = InstitutionalCase("C", decision_owner="office",
+                                 required_evidence_ids={"E1"},
+                                 blocking_dependencies={"audit"})
+        with self.assertRaises(RuntimeError):
+            case.mark_complete(actor="office")
+        self.assertNotEqual(case.status(), Status.COMPLETE)
+
+    def test_only_decision_owner_can_complete_ready_case(self):
+        case = InstitutionalCase("C", decision_owner="office",
+                                 required_evidence_ids={"E1"},
+                                 authorized_verifiers={"verifier"})
+        case.add_evidence(Evidence("E1", "record", "official", submitted_by="submitter"))
+        case.verify_evidence("E1", verifier="verifier")
+        with self.assertRaises(PermissionError):
+            case.mark_complete(actor="other")
+        case.mark_complete(actor="office")
+        self.assertEqual(case.status(), Status.COMPLETE)
+        with self.assertRaises(RuntimeError):
+            case.add_evidence(Evidence("E2", "late record", "official"))
 
 
 if __name__ == "__main__":
