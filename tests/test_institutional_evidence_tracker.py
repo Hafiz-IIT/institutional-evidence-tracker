@@ -12,20 +12,20 @@ def make_case(*args, **kwargs):
         "completion_authenticator",
         lambda approver, reference, at: approver == "office",
     )
-    return make_case(*args, **kwargs)
+    return InstitutionalCase(*args, **kwargs)
 
 
 class InstitutionalTrackerTests(unittest.TestCase):
     def setUp(self):
-        self.case = InstitutionalCase("C", decision_owner="office", required_evidence_ids={"E1"})
+        self.case = make_case("C", decision_owner="office", required_evidence_ids={"E1"})
         self.case.add_evidence(Evidence("E1", "record", "official"))
 
     def test_owner_required(self):
-        case = InstitutionalCase("C")
+        case = make_case("C")
         self.assertEqual(case.status(), Status.WAITING_OWNER)
 
     def test_dependency_blocks_and_unknown_resolution_rejected(self):
-        case = InstitutionalCase("C", decision_owner="office")
+        case = make_case("C", decision_owner="office")
         case.add_dependency("inspection")
         self.assertEqual(case.status(), Status.BLOCKED)
         self.assertIn("inspection", case.next_action())
@@ -134,7 +134,7 @@ class InstitutionalTrackerTests(unittest.TestCase):
             case.mark_complete(approved_by="office", decision_reference="DEC-1", completed_at=101)
 
     def test_false_verification_attestation_is_rejected(self):
-        case = InstitutionalCase(
+        case = make_case(
             "rejected", decision_owner="office", required_evidence_ids={"E1"},
             verification_authenticator=lambda *args: False,
         )
