@@ -3,6 +3,18 @@ import unittest
 from institutional_evidence_tracker import Evidence, InstitutionalCase, Status
 
 
+def make_case(*args, **kwargs):
+    kwargs.setdefault(
+        "verification_authenticator",
+        lambda verifier, method, evidence_id, provenance, at: verifier in {"reviewer", "reviewer-1"},
+    )
+    kwargs.setdefault(
+        "completion_authenticator",
+        lambda approver, reference, at: approver == "office",
+    )
+    return make_case(*args, **kwargs)
+
+
 class InstitutionalTrackerTests(unittest.TestCase):
     def setUp(self):
         self.case = InstitutionalCase("C", decision_owner="office", required_evidence_ids={"E1"})
@@ -105,6 +117,30 @@ class InstitutionalTrackerTests(unittest.TestCase):
         for verifier, method, at in (("", "cross-check", 1), ("reviewer", "", 1), ("reviewer", "cross-check", float("nan"))):
             with self.subTest(verifier=verifier, method=method, at=at), self.assertRaises(ValueError):
                 self.case.verify_evidence("E1", verifier_id=verifier, method=method, verified_at=at)
+
+
+    def test_unconfigured_verification_identity_fails_closed(self):
+        case = InstitutionalCase("untrusted", decision_owner="office", required_evidence_ids={"E1"})
+        case.add_evidence(Evidence("E1", "record", "official"))
+        with self.assertRaisesRegex(PermissionError, "no trusted evidence verification authenticator"):
+            case.verify_evidence("E1", verifier_id="self-claimed", method="cross-check", verified_at=100)
+
+    def test_unconfigured_completion_approval_fails_closed(self):
+        case = make_case("untrusted-completion", decision_owner="office", required_evidence_ids={"E1"})
+        case.add_evidence(Evidence("E1", "record", "official"))
+        case.verify_evidence("E1", verifier_id="reviewer", method="cross-check", verified_at=100)
+        case._completion_authenticator = None
+        with self.assertRaisesRegex(PermissionError, "no trusted completion authenticator"):
+            case.mark_complete(approved_by="office", decision_reference="DEC-1", completed_at=101)
+
+    def test_false_verification_attestation_is_rejected(self):
+        case = InstitutionalCase(
+            "rejected", decision_owner="office", required_evidence_ids={"E1"},
+            verification_authenticator=lambda *args: False,
+        )
+        case.add_evidence(Evidence("E1", "record", "official"))
+        with self.assertRaisesRegex(PermissionError, "not authenticated"):
+            case.verify_evidence("E1", verifier_id="reviewer", method="cross-check", verified_at=100)
 
 
 if __name__ == "__main__":
