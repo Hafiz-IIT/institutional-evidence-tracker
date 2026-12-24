@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+from collections.abc import Callable
 from enum import Enum
 from types import MappingProxyType
 import math
@@ -78,6 +79,8 @@ class InstitutionalCase:
         decision_owner: str | None = None,
         required_evidence_ids=None,
         blocking_dependencies=None,
+        *,
+        verification_authenticator: Callable[[str, str, str, float], bool] | None = None,
     ):
         _require_text(case_id, "case_id")
         if decision_owner is not None:
@@ -88,6 +91,7 @@ class InstitutionalCase:
             raise ValueError("required_evidence_ids must contain non-empty strings")
         if any(not isinstance(value, str) or not value.strip() for value in dependencies):
             raise ValueError("blocking_dependencies must contain non-empty strings")
+        self._verification_authenticator = verification_authenticator
         self._case_id = case_id
         self._decision_owner = decision_owner
         self._required_evidence_ids = required
@@ -163,6 +167,13 @@ class InstitutionalCase:
     ) -> None:
         item = self._evidence[evidence_id]
         record = VerificationRecord(verifier_id, method, verified_at)
+        if self._verification_authenticator is None:
+            raise PermissionError("no trusted verification authenticator is configured")
+        authenticated = self._verification_authenticator(verifier_id, method, evidence_id, verified_at)
+        if type(authenticated) is not bool:
+            raise TypeError("verification_authenticator must return a boolean")
+        if not authenticated:
+            raise PermissionError("verification identity or attestation was not authenticated")
         self._evidence[evidence_id] = replace(item, verification=record)
         self._invalidate_completion("evidence-reverified")
         self._audit.append(f"evidence-verified:{evidence_id}:{verifier_id}:{method}")
