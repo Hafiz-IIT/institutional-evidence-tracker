@@ -5,7 +5,10 @@ from institutional_evidence_tracker import Evidence, InstitutionalCase, Status
 
 class InstitutionalTrackerTests(unittest.TestCase):
     def setUp(self):
-        self.case = InstitutionalCase("C", decision_owner="office", required_evidence_ids={"E1"})
+        self.case = InstitutionalCase(
+            "C", decision_owner="office", required_evidence_ids={"E1"},
+            verification_authenticator=lambda verifier, method, evidence_id, verified_at: verifier.startswith("reviewer"),
+        )
         self.case.add_evidence(Evidence("E1", "record", "official"))
 
     def test_owner_required(self):
@@ -13,7 +16,7 @@ class InstitutionalTrackerTests(unittest.TestCase):
         self.assertEqual(case.status(), Status.WAITING_OWNER)
 
     def test_dependency_blocks_and_unknown_resolution_rejected(self):
-        case = InstitutionalCase("C", decision_owner="office")
+        case = InstitutionalCase("C", decision_owner="office", verification_authenticator=lambda *args: True)
         case.add_dependency("inspection")
         self.assertEqual(case.status(), Status.BLOCKED)
         self.assertIn("inspection", case.next_action())
@@ -105,6 +108,30 @@ class InstitutionalTrackerTests(unittest.TestCase):
         for verifier, method, at in (("", "cross-check", 1), ("reviewer", "", 1), ("reviewer", "cross-check", float("nan"))):
             with self.subTest(verifier=verifier, method=method, at=at), self.assertRaises(ValueError):
                 self.case.verify_evidence("E1", verifier_id=verifier, method=method, verified_at=at)
+
+    def test_verification_fails_closed_without_authenticator(self):
+        case = InstitutionalCase("X", decision_owner="office", required_evidence_ids={"E"})
+        case.add_evidence(Evidence("E", "record", "source"))
+        with self.assertRaisesRegex(PermissionError, "no trusted verification authenticator"):
+            case.verify_evidence("E", verifier_id="self-claimed", method="check", verified_at=1)
+
+    def test_authenticator_rejection_and_invalid_return_do_not_verify(self):
+        rejected = InstitutionalCase(
+            "X", decision_owner="office", required_evidence_ids={"E"},
+            verification_authenticator=lambda *args: False,
+        )
+        rejected.add_evidence(Evidence("E", "record", "source"))
+        with self.assertRaisesRegex(PermissionError, "not authenticated"):
+            rejected.verify_evidence("E", verifier_id="reviewer", method="check", verified_at=1)
+        self.assertFalse(rejected.evidence["E"].verified)
+
+        malformed = InstitutionalCase(
+            "Y", decision_owner="office", required_evidence_ids={"E"},
+            verification_authenticator=lambda *args: "yes",
+        )
+        malformed.add_evidence(Evidence("E", "record", "source"))
+        with self.assertRaisesRegex(TypeError, "return a boolean"):
+            malformed.verify_evidence("E", verifier_id="reviewer", method="check", verified_at=1)
 
 
 if __name__ == "__main__":
