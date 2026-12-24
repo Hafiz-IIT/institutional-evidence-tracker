@@ -11,4 +11,4 @@ license={text="MIT"}
 authors=[{name="Syed Hafiz Ali"}]
 
 [tool.setuptools]
-py-modules=["institutional_evidence_tracker"]
+py-modules=["institutional_evidence_tracker", "evidence_packet"]
