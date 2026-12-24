@@ -6,7 +6,10 @@ from institutional_evidence_tracker import Evidence, InstitutionalCase
 
 class EvidencePacketTests(unittest.TestCase):
     def test_packet_hash_is_deterministic(self):
-        case = InstitutionalCase("C", decision_owner="office", required_evidence_ids={"E1"})
+        case = InstitutionalCase(
+            "C", decision_owner="office", required_evidence_ids={"E1"},
+            verification_authenticator=lambda verifier, method, evidence_id, verified_at: verifier == "reviewer",
+        )
         case.add_evidence(Evidence("E1", "record", "official"))
         a = build_packet(case)
         b = build_packet(case)
