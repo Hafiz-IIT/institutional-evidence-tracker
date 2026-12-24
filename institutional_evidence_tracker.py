@@ -256,5 +256,6 @@ class InstitutionalCase:
 if __name__ == "__main__":
     case = InstitutionalCase("C1", decision_owner="records-office", required_evidence_ids={"E1"})
     case.add_evidence(Evidence("E1", "certified record", "official-copy"))
-    case.verify_evidence("E1", verifier_id="records-reviewer", method="source-register-cross-check", verified_at=100)
+    # No trusted verifier is configured in this standalone example, so the
+    # evidence intentionally remains unverified and the case remains blocked.
     print(case.status(), case.next_action())
