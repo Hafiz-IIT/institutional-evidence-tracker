@@ -1,5 +1,6 @@
 from __future__ import annotations
 import hashlib
+import hmac
 import json
 from institutional_evidence_tracker import InstitutionalCase
 
@@ -22,7 +23,7 @@ def build_packet(case: InstitutionalCase) -> dict:
         "next_action": case.next_action(),
         "audit": list(case.audit),
     }
-    canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"))
+    canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
     payload["sha256"] = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
     return payload
 
@@ -47,7 +48,7 @@ def verify_packet(packet: dict) -> bool:
     except (TypeError, ValueError):
         return False
     expected = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
-    return hashlib.compare_digest(expected, supplied)
+    return hmac.compare_digest(expected, supplied)
 
 
 def canonical_packet_bytes(packet: dict) -> bytes:
